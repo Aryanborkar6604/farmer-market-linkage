@@ -54,7 +54,9 @@ export const OTPInput: React.FC<OTPInputProps> = ({ length = 4, onComplete, clas
           transition={{ duration: 0.2 }}
         >
           <input
-            ref={(el) => (inputRefs.current[index] = el)}
+            ref={(el) => {
+              inputRefs.current[index] = el;
+            }}
             type="text"
             inputMode="numeric"
             maxLength={1}

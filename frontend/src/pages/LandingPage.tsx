@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import type { MouseEvent, RefObject } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   Sprout, Menu, X, TrendingUp, TrendingDown, Search, MapPin,
   Users, Layers3, EyeOff, ArrowRight, ClipboardList, LineChart as LineChartIcon,
-  Handshake, BadgeCheck, Wheat, Package, IndianRupee, BarChart3,
-  Brain, Target, Sparkles, Mail, ChevronRight,
+  Handshake, BadgeCheck, Wheat, Package, BarChart3,
+  Brain, Target, Sparkles, Mail,
   ShieldCheck, Database, UsersRound,
 } from "lucide-react";
 import {
@@ -109,7 +110,7 @@ const TRUST = [
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-function useOnScreen(ref, threshold = 0.35) {
+function useOnScreen(ref: RefObject<Element | null>, threshold = 0.35) {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     if (!ref.current) return;
@@ -123,21 +124,29 @@ function useOnScreen(ref, threshold = 0.35) {
   return visible;
 }
 
-function Counter({ target, suffix, active }) {
+interface CounterProps {
+  target: number;
+  suffix: string;
+  active: boolean;
+}
+
+function Counter({ target, suffix, active }: CounterProps) {
   const [val, setVal] = useState(0);
   useEffect(() => {
     if (!active) return;
-    let frame;
+    let frame: number | null = null;
     const duration = 1400;
     const start = performance.now();
-    const tick = (now) => {
+    const tick = (now: number) => {
       const p = Math.min(1, (now - start) / duration);
       const eased = 1 - Math.pow(1 - p, 3);
       setVal(Math.round(target * eased));
       if (p < 1) frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
   }, [active, target]);
   return (
     <span className="stat-num">
@@ -154,14 +163,13 @@ function Counter({ target, suffix, active }) {
 export const LandingPage = () => {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [searchFocused, setSearchFocused] = useState(false);
   const { t, i18n } = useTranslation();
   const [scrolled, setScrolled] = useState(false);
   const [activeCrop, setActiveCrop] = useState(CROPS[0]);
   const [market, setMarket] = useState(MARKETS[0]);
   const [query, setQuery] = useState("");
 
-  const statsRef = useRef(null);
+  const statsRef = useRef<HTMLElement | null>(null);
   const statsVisible = useOnScreen(statsRef, 0.3);
 
   useEffect(() => {
@@ -174,7 +182,7 @@ export const LandingPage = () => {
     c.name.toLowerCase().includes(query.toLowerCase())
   );
 
-  const handleNavClick = useCallback((e, href) => {
+  const handleNavClick = useCallback((e: MouseEvent<HTMLAnchorElement>, href: string) => {
     e.preventDefault();
     setMenuOpen(false);
     const el = document.querySelector(href);

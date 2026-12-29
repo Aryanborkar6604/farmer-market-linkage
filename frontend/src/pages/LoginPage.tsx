@@ -1,19 +1,15 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
-import { LogIn, UserPlus, ArrowRight, Smartphone } from 'lucide-react';
+import { LogIn, UserPlus } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
-import { OTPInput } from '../components/ui/OTPInput';
 import { PageTransition } from '../components/ui/PageTransition';
 
 export const LoginPage: React.FC = () => {
   const [step, setStep] = useState<'welcome' | 'register'>('welcome');
-  const [mobile, setMobile] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [otp, setOtp] = useState('');
-  const [demoOtp, setDemoOtp] = useState('');
   const [error, setError] = useState('');
   const navigate = useNavigate();
 

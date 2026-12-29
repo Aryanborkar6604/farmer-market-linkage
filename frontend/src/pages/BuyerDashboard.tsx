@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Search, Bell, ChevronDown, CheckCircle, Clock, MessageCircle, Edit2, CreditCard } from 'lucide-react';
+import { Bell, ChevronDown, CheckCircle, Clock, MessageCircle, Edit2, CreditCard } from 'lucide-react';
 import { PageTransition } from '../components/ui/PageTransition';
 import { ChatModal } from '../components/chat/ChatModal';
 import { PaymentModal } from '../components/payment/PaymentModal';

@@ -3,7 +3,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
-import { Input } from '../components/ui/Input';
 import { PageTransition } from '../components/ui/PageTransition';
 import { ScanningEffect } from '../components/animations/ScanningEffect';
 import { GradeBadge } from '../components/animations/GradeBadge';
@@ -54,7 +53,6 @@ export const AddCropPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
 
   // ML & Upload State
-  const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [gradeResult, setGradeResult] = useState<any>(null);
@@ -75,7 +73,6 @@ export const AddCropPage: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
     
-    setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
     
     // Auto-start scanning
@@ -417,7 +414,7 @@ export const AddCropPage: React.FC = () => {
                       <div className="relative w-48 h-48 mx-auto mb-6">
                          <img src={imagePreview!} alt="Crop" className="w-full h-full object-cover rounded-2xl shadow-md border-4 border-white" />
                          <div className="absolute -bottom-4 -right-4 bg-white p-2 rounded-xl shadow-xl">
-                           <GradeBadge grade={gradeResult.grade} size="lg" />
+                           <GradeBadge grade={gradeResult.grade} />
                          </div>
                       </div>
                       <h3 className="font-black text-2xl text-slate-800 mb-1">Grade {gradeResult.grade} Quality</h3>
