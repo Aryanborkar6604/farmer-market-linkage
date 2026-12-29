@@ -1,27 +1,107 @@
-require('dotenv').config();
+if (require.main === module) require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
+const { rateLimit } = require('express-rate-limit');
 const mongoose = require('mongoose');
 const multer = require('multer');
-const upload = multer({ dest: 'uploads/' });
+const fs = require('fs');
+const path = require('path');
+const { createIntrusionProtection } = require('./security/ids-ips');
 
 const app = express();
 const http = require('http');
 const { Server } = require('socket.io');
 
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET || Buffer.byteLength(JWT_SECRET) < 32) {
+  throw new Error('JWT_SECRET must be configured with at least 32 bytes.');
+}
+
+const allowedOrigins = (process.env.FRONTEND_ORIGINS ||
+  (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:5173'))
+  .split(',')
+  .map(origin => origin.trim())
+  .filter(Boolean);
+const uploadDirectory = path.join(__dirname, 'uploads');
+fs.mkdirSync(uploadDirectory, { recursive: true });
+
+const upload = multer({
+  dest: uploadDirectory,
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, callback) => {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+      return callback(new Error('Only JPEG, PNG, and WebP images are allowed.'));
+    }
+    callback(null, true);
+  }
+});
+
 const server = http.createServer(app);
 const io = new Server(server, {
+  maxHttpBufferSize: 1e6,
   cors: {
-    origin: "*",
+    origin: allowedOrigins,
     methods: ["GET", "POST"]
+  },
+  allowRequest: (req, callback) => {
+    const origin = req.headers.origin;
+    callback(null, !origin || allowedOrigins.includes(origin));
   }
 });
 
 const PORT = process.env.PORT || 5000;
 
 // Middleware
-app.use(cors());
-app.use(express.json());
+app.disable('x-powered-by');
+const trustedProxyHops = Number(process.env.TRUST_PROXY_HOPS);
+if (Number.isInteger(trustedProxyHops) && trustedProxyHops > 0) {
+  app.set('trust proxy', trustedProxyHops);
+}
+
+app.use(helmet());
+app.use(createIntrusionProtection());
+app.use((req, res, next) => {
+  const origin = req.get('origin');
+  if (origin && !allowedOrigins.includes(origin)) {
+    return res.status(403).json({ error: 'Origin not allowed' });
+  }
+  next();
+});
+app.use(cors({
+  origin: allowedOrigins,
+  methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  maxAge: 86400
+}));
+
+const apiRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 120,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Please try again later.' }
+});
+const authRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many authentication attempts. Please try again later.' }
+});
+const gradingRateLimit = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 12,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many image grading requests. Please try again later.' }
+});
+
+app.use('/api', apiRateLimit);
+app.use('/api/auth', authRateLimit);
+app.use('/api/ml/grade', gradingRateLimit);
+app.use(express.json({ limit: '1mb' }));
 
 // Socket.io Logic
 io.on('connection', (socket) => {
@@ -81,42 +161,51 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('./models/User');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'fallback-secret-key-for-jwt-auth-in-hackathon';
+const isValidEmail = email =>
+  typeof email === 'string' &&
+  email.length <= 254 &&
+  /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+
+const isValidRegistrationPassword = password =>
+  typeof password === 'string' &&
+  password.length >= 12 &&
+  Buffer.byteLength(password, 'utf8') <= 72;
 
 app.post('/api/auth/register', async (req, res) => {
   try {
-    const { email, password, name, village, role } = req.body;
-    if (!email || !password || !name) return res.status(400).json({ error: 'Email, password, and name are required' });
-    
-    // Skip checking if offline to allow demo to proceed without crashing
-    if (mongoose.connection.readyState === 1) {
-      const existingUser = await User.findOne({ email });
-      if (existingUser) return res.status(400).json({ error: 'Email already exists' });
+    const { email, password, name, village, role } = req.body || {};
+    if (!isValidEmail(email)) return res.status(400).json({ error: 'A valid email is required' });
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 100) {
+      return res.status(400).json({ error: 'Name must be between 1 and 100 characters' });
+    }
+    if (!isValidRegistrationPassword(password)) {
+      return res.status(400).json({ error: 'Password must be at least 12 characters and no more than 72 UTF-8 bytes' });
+    }
+    if (role !== undefined && !['farmer', 'buyer'].includes(role)) {
+      return res.status(400).json({ error: 'Role must be farmer or buyer' });
+    }
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({ error: 'Registration is temporarily unavailable' });
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
+    const existingUser = await User.findOne({ email: normalizedEmail });
+    if (existingUser) return res.status(409).json({ error: 'Email already exists' });
     const hashedPassword = await bcrypt.hash(password, 10);
-    
-    const newUserObj = {
-      email,
+
+    const user = new User({
+      email: normalizedEmail,
       password: hashedPassword,
-      name,
+      name: name.trim(),
       role: role || 'farmer',
       location: { village }
-    };
+    });
+    await user.save();
 
-    let user;
-    if (mongoose.connection.readyState === 1) {
-      user = new User(newUserObj);
-      await user.save();
-    } else {
-      user = { _id: 'mock-id-offline', ...newUserObj };
-    }
-
-    const token = jwt.sign({ id: user._id, role: user.role || 'farmer' }, JWT_SECRET, { expiresIn: '7d' });
-    
-    res.status(201).json({ 
-      token, 
-      user: { id: user._id, name: user.name, email: user.email, role: user.role || 'farmer' } 
+    const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: '1d' });
+    res.status(201).json({
+      token,
+      user: { id: user._id, name: user.name, email: user.email, role: user.role }
     });
   } catch (error) {
     console.error(error);
@@ -126,26 +215,25 @@ app.post('/api/auth/register', async (req, res) => {
 
 app.post('/api/auth/login', async (req, res) => {
   try {
-    const { email, password } = req.body;
-    if (!email || !password) return res.status(400).json({ error: 'Email and password are required' });
-
-    let user;
-    if (mongoose.connection.readyState === 1) {
-      user = await User.findOne({ email });
-      if (!user) return res.status(400).json({ error: 'Invalid credentials' });
-      
-      const isMatch = await bcrypt.compare(password, user.password);
-      if (!isMatch) return res.status(400).json({ error: 'Invalid credentials' });
-    } else {
-      // Mock login if offline
-      user = { _id: 'mock-id-offline', name: email.split('@')[0], email, role: 'farmer' };
+    const { email, password } = req.body || {};
+    if (!isValidEmail(email) || typeof password !== 'string' || !password || Buffer.byteLength(password, 'utf8') > 72) {
+      return res.status(400).json({ error: 'A valid email and password are required' });
+    }
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({ error: 'Login is temporarily unavailable' });
     }
 
-    const token = jwt.sign({ id: user._id, role: user.role || 'farmer' }, JWT_SECRET, { expiresIn: '7d' });
-    
-    res.json({ 
-      token, 
-      user: { id: user._id, name: user.name, email: user.email, role: user.role || 'farmer' } 
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await User.findOne({ email: normalizedEmail });
+    if (!user) return res.status(401).json({ error: 'Invalid credentials' });
+
+    const isMatch = await bcrypt.compare(password, user.password);
+    if (!isMatch) return res.status(401).json({ error: 'Invalid credentials' });
+
+    const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: '1d' });
+    res.json({
+      token,
+      user: { id: user._id, name: user.name, email: user.email, role: user.role }
     });
   } catch (error) {
     console.error(error);
@@ -154,7 +242,6 @@ app.post('/api/auth/login', async (req, res) => {
 });
 
 const { GoogleGenAI } = require('@google/genai');
-const fs = require('fs');
 
 // --- ML Real Routes via Gemini ---
 app.post('/api/ml/grade', upload.single('image'), async (req, res) => {
@@ -165,6 +252,9 @@ app.post('/api/ml/grade', upload.single('image'), async (req, res) => {
     // Fallback to random if they haven't configured the API key yet
     console.warn("No GEMINI_API_KEY found, falling back to mock grade.");
     const grades = ['A', 'A', 'B', 'C'];
+    fs.unlink(req.file.path, err => {
+      if (err) console.error('Failed to remove uploaded image:', err.message);
+    });
     return setTimeout(() => res.json({
       grade: grades[Math.floor(Math.random() * grades.length)],
       confidence: parseFloat((0.75 + Math.random() * 0.24).toFixed(2)),
@@ -360,7 +450,12 @@ app.post('/api/ml/predict-price', async (req, res) => {
 });
 
 // Database Connection
-if (process.env.MONGO_URI) {
+function connectDatabase() {
+  if (!process.env.MONGO_URI) {
+    console.log('Skipping MongoDB connection. MONGO_URI not provided.');
+    return;
+  }
+
   const connectDB = () => {
     mongoose.connect(process.env.MONGO_URI, {
       serverSelectionTimeoutMS: 5000
@@ -372,8 +467,6 @@ if (process.env.MONGO_URI) {
       });
   };
   connectDB();
-} else {
-  console.log('Skipping MongoDB connection. MONGO_URI not provided.');
 }
 
 // Models
@@ -598,9 +691,35 @@ const Offer = require('./models/Offer');
     }
   });
 
+  app.use((error, req, res, next) => {
+    if (error instanceof multer.MulterError) {
+      const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+      return res.status(status).json({ error: error.message });
+    }
+    if (error.type === 'entity.too.large') {
+      return res.status(413).json({ error: 'Request body is too large' });
+    }
+    if (error.type === 'entity.parse.failed') {
+      return res.status(400).json({ error: 'Invalid JSON body' });
+    }
+    if (error.message === 'Only JPEG, PNG, and WebP images are allowed.') {
+      return res.status(415).json({ error: error.message });
+    }
+    console.error('Unhandled request error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  });
+
   // Start Server
+function startServer() {
+  connectDatabase();
   server.listen(PORT, () => {
     console.log(`Server running on http://localhost:${PORT}`);
     console.log(`MongoDB connection string should be provided in .env as MONGO_URI`);
   });
+  return server;
+}
+
+if (require.main === module) startServer();
+
+module.exports = { app, server, io, connectDatabase, startServer };
 

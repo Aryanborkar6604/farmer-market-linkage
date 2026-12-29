@@ -10,4 +10,10 @@ services:
         value: 5000
       - key: MONGO_URI
         sync: false # Set this in Render dashboard
+      - key: JWT_SECRET
+        sync: false # Set a unique random value of at least 32 bytes in Render
+      - key: FRONTEND_ORIGINS
+        sync: false # Comma-separated frontend origins, e.g. https://your-app.example
+      - key: TRUST_PROXY_HOPS
+        value: 1
 

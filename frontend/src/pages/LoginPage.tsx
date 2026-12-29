@@ -58,6 +58,9 @@ export const LoginPage: React.FC = () => {
     if (!password) {
       return setError('Password is required');
     }
+    if (password.length < 12) {
+      return setError('Use a password with at least 12 characters');
+    }
 
     try {
       const res = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/auth/register`, {
@@ -171,7 +174,8 @@ export const LoginPage: React.FC = () => {
                   </div>
                   <Input label="Full Name" className="bg-white" value={name} onChange={e => setName(e.target.value)} />
                   <Input label="Email Address" type="email" className="bg-white" value={email} onChange={e => setEmail(e.target.value)} />
-                  <Input label="Password" type="password" className="bg-white" value={password} onChange={e => setPassword(e.target.value)} />
+                  <Input label="Password" type="password" autoComplete="new-password" minLength={12} maxLength={72} className="bg-white" value={password} onChange={e => setPassword(e.target.value)} />
+                  <p className="text-xs text-slate-500 -mt-2">Use a unique passphrase with at least 12 characters.</p>
                   
                   <div className="relative">
                     <div className="flex justify-between items-center mb-1">
